@@ -255,12 +255,15 @@ class Prestamos extends Component
     /* Crear / editar préstamo                                           */
     /* ================================================================= */
 
-    /** Normaliza una tasa ingresada como porcentaje (7) o fracción (0.07) a fracción. */
+    /**
+     * Convierte una tasa escrita en el formulario como porcentaje (p.ej. 7, 1, 0.5)
+     * a fracción decimal (0.07, 0.01, 0.005). El formulario siempre carga y espera
+     * estos campos en porcentaje (ver `openForm` en la vista, que multiplica por 100
+     * al precargar), así que aquí siempre se divide entre 100.
+     */
     private function normalizarTasa($valor): float
     {
-        $tasa = (float) ($valor ?: 0);
-
-        return $tasa > 1 ? $tasa / 100 : $tasa;
+        return round(((float) ($valor ?: 0)) / 100, 4);
     }
 
     /**
