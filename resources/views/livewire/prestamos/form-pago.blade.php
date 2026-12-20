@@ -85,6 +85,15 @@
                         (interés: ${{ number_format((float) ($pago_resultado['monto_interes'] ?? 0), 0) }}
                         + capital: ${{ number_format((float) ($pago_resultado['monto_capital'] ?? 0), 0) }})
                     </div>
+                @elseif (($pago_resultado['tipo'] ?? '') === 'ampliacion')
+                    <div class="alert alert-success mb-2">
+                        <b>Ampliación registrada.</b>
+                        Capital nuevo: ${{ number_format((float) $pago_resultado['monto'], 0) }}
+                        desde el {{ \Illuminate\Support\Carbon::parse($pago_resultado['fecha'])->format('d/m/Y') }}
+                        · Nuevo saldo capital: ${{ number_format((float) $pago_resultado['capital_despues'], 0) }}
+                        · Interés mensual: ${{ number_format((float) $pago_resultado['interes_mensual'], 0) }}
+                        · Interés causado a hoy: ${{ number_format((float) $pago_resultado['interes_despues'], 0) }}
+                    </div>
                 @else
                     <div class="alert alert-success mb-2">
                         <b>{{ ($pago_resultado['mov_tipo'] ?? '') === 'pago_interes' ? 'Prórroga registrada.' : 'Pago registrado.' }}</b>
@@ -132,6 +141,31 @@
             </div>
         </div>
         <hr>
+        @if (($mov_info['modalidad'] ?? '') === 'personal')
+            @can('crear prestamos')
+                <div class="row">
+                    <div class="col-md-12"><h5>Ampliar préstamo</h5></div>
+                    <div class="col-md-4 mt-1">
+                        <x-input model="$wire.amp_monto" label="Capital adicional" required="true" class="mask_decimales"></x-input>
+                    </div>
+                    <div class="col-md-4 mt-1">
+                        <x-input type="date" model="$wire.amp_fecha" label="Causa interés desde" required="true"></x-input>
+                    </div>
+                    <div class="col-md-4 mt-1">
+                        <x-input model="$wire.amp_observacion" label="Observación"></x-input>
+                    </div>
+                    <div class="col-12 mt-1">
+                        <small class="text-muted">El capital adicional se suma al saldo y causa interés desde la fecha
+                            indicada, con la misma tasa del préstamo. El mes de corte en el que cae esa fecha se cobra
+                            completo. Los movimientos anteriores no cambian.</small>
+                    </div>
+                    <div class="col-12 mt-1">
+                        <button type="button" class="btn btn-outline-primary" x-on:click="ampliar()">Ampliar préstamo</button>
+                    </div>
+                </div>
+                <hr>
+            @endcan
+        @endif
     @endif
 
     <div class="row">
@@ -156,7 +190,7 @@
                         @forelse ($movimientos as $m)
                             <tr>
                                 <td>{{ \Illuminate\Support\Carbon::parse($m->fecha)->format('d/m/Y') }}</td>
-                                <td>{{ $m->tipo === 'pago_interes' ? 'Prórroga' : str_replace('_', ' ', $m->tipo) }}</td>
+                                <td>{{ ['pago_interes' => 'Prórroga', 'ampliacion' => 'Ampliación'][$m->tipo] ?? str_replace('_', ' ', $m->tipo) }}</td>
                                 <td class="text-right">{{ number_format((float) $m->monto_interes) }}</td>
                                 <td class="text-right">{{ number_format((float) $m->monto_capital) }}</td>
                                 <td class="text-right">{{ number_format((float) $m->capital_antes) }}</td>

@@ -46,6 +46,9 @@ class Prestamos extends Component
     public $movimientos = [];
     public $pago_resultado = null;
 
+    // ---- formulario ampliación (capital adicional sobre un préstamo personal) ----
+    public $amp_monto, $amp_fecha, $amp_observacion;
+
     // ---- formulario inversionista ----
     public $inv_id, $inv_nombre, $inv_tasa, $inv_telefono, $inv_activo = 1;
 
@@ -503,6 +506,9 @@ class Prestamos extends Component
         $this->pago_monto = null;
         $this->pago_fecha = date('Y-m-d');
         $this->pago_observacion = null;
+        $this->amp_monto = null;
+        $this->amp_fecha = date('Y-m-d');
+        $this->amp_observacion = null;
         $this->mov_saldo_capital = (float) $prestamo->saldo_capital;
         $this->mov_interes_causado = $prestamo->interes_causado;
         $this->mov_fecha_vencimiento = $prestamo->fecha_vencimiento;
@@ -564,6 +570,20 @@ class Prestamos extends Component
         $fechaPago = Carbon::parse($this->pago_fecha)->startOfDay();
         $corte = Carbon::parse($prestamo->fecha_corte)->startOfDay();
 
+        // El capital ya incluye las ampliaciones: un pago con fecha anterior a la última
+        // se liquidaría sobre un capital que en ese momento no se había entregado.
+        $ampliacion = $prestamo->movimientos->where('tipo', 'ampliacion')->sortByDesc('id')->first();
+        if ($ampliacion) {
+            $minima = $ampliacion->fecha->copy()->min($ampliacion->created_at)->startOfDay();
+            if ($fechaPago->lessThan($minima)) {
+                $this->dispatch('showToast', [
+                    'type' => 'error',
+                    'message' => 'La fecha del pago no puede ser anterior a la última ampliación ('.$minima->format('d/m/Y').').',
+                ]);
+                return;
+            }
+        }
+
         // Misma regla que el accessor `meses_causados`, evaluada a la fecha del pago.
         $mesesCausados = $prestamo->mesesCausadosA($fechaPago);
 
@@ -588,7 +608,8 @@ class Prestamos extends Component
         $nuevoFavor = (float) $prestamo->saldo_interes_favor + $montoInteres;
         if ($interesMensual > 0) {
             $mesesCubiertos = (int) floor($nuevoFavor / $interesMensual);
-            $mesesCubiertos = min($mesesCubiertos, $mesesCausados);
+            // El favor puede ser negativo (ampliación con fecha anterior al corte).
+            $mesesCubiertos = max(0, min($mesesCubiertos, $mesesCausados));
             $nuevoFavor = round($nuevoFavor - ($mesesCubiertos * $interesMensual), 2);
         }
 
@@ -655,6 +676,144 @@ class Prestamos extends Component
         // para que el usuario vea el desglose del pago antes de cerrar manualmente.
         $this->getPago($prestamo->id);
         $this->pago_resultado = $resultado;
+    }
+
+    /**
+     * Valida y calcula una ampliación sin guardar nada. Devuelve null (y avisa) si no procede.
+     *
+     * El préstamo tiene un solo capital y un solo corte, así que el interés pendiente sale de
+     * `saldo_capital * tasa * meses`. Para que el capital nuevo solo cause desde la fecha que
+     * indica el usuario, la diferencia se lleva a `saldo_interes_favor`:
+     *  - fecha posterior al corte: se descuentan los meses que el capital nuevo no debe pagar.
+     *  - fecha anterior al corte (meses que ya se pagaron solo sobre el capital viejo): se
+     *    suman esos meses, y el saldo a favor puede quedar negativo.
+     * El mes en el que cae la fecha se cobra completo, igual que en un préstamo nuevo.
+     */
+    private function calcularAmpliacion(?Prestamo $prestamo): ?array
+    {
+        $error = function (string $mensaje) {
+            $this->dispatch('showToast', ['type' => 'error', 'message' => $mensaje]);
+
+            return null;
+        };
+
+        if (! Auth::user()?->can('crear prestamos')) {
+            return $error('No tiene permiso para ampliar préstamos.');
+        }
+        if (! $prestamo || $prestamo->estado !== 'activo' || $prestamo->modalidad !== 'personal') {
+            return $error('Solo se pueden ampliar préstamos personales activos.');
+        }
+
+        $monto = round((float) $this->__limpiarNumDecimales($this->amp_monto), 2);
+        if ($monto <= 0) {
+            return $error('El monto de la ampliación debe ser mayor a cero.');
+        }
+
+        $fecha = Carbon::parse($this->amp_fecha)->startOfDay();
+        $corte = Carbon::parse($prestamo->fecha_corte)->startOfDay();
+        $proximoCorte = $corte->copy()->addMonths($prestamo->meses_causados);
+
+        if ($fecha->lessThan(Carbon::parse($prestamo->fecha_inicio)->startOfDay())) {
+            return $error('La fecha no puede ser anterior al inicio del préstamo.');
+        }
+        if ($fecha->greaterThan($proximoCorte) && $fecha->greaterThan(Carbon::today())) {
+            return $error('La fecha no puede ser posterior al próximo corte ('.$proximoCorte->format('d/m/Y').').');
+        }
+
+        if ($fecha->greaterThanOrEqualTo($corte)) {
+            $mesesSinCobro = $prestamo->mesesCausadosA($fecha) - 1;
+        } else {
+            $mesesPrevios = 1;
+            while ($corte->copy()->subMonthsNoOverflow($mesesPrevios)->greaterThan($fecha)) {
+                $mesesPrevios++;
+            }
+            $mesesSinCobro = -$mesesPrevios;
+        }
+
+        $interesMes = round($monto * (float) $prestamo->tasa_interes, 2);
+        $capitalAntes = (float) $prestamo->saldo_capital;
+        $interesAntes = $prestamo->interes_causado;
+
+        $simulado = $prestamo->replicate();
+        $simulado->saldo_capital = round($capitalAntes + $monto, 2);
+        $simulado->saldo_interes_favor = round((float) $prestamo->saldo_interes_favor + $interesMes * $mesesSinCobro, 2);
+
+        return [
+            'monto' => $monto,
+            'fecha' => $fecha->toDateString(),
+            'capital_antes' => $capitalAntes,
+            'capital_despues' => (float) $simulado->saldo_capital,
+            'saldo_interes_favor' => (float) $simulado->saldo_interes_favor,
+            'interes_antes' => $interesAntes,
+            'interes_despues' => $simulado->interes_causado,
+            'interes_mensual' => $simulado->interes_mensual,
+            'total_adeudado' => $simulado->total_adeudado,
+        ];
+    }
+
+    private function validarAmpliacion(): void
+    {
+        $this->validate([
+            'amp_monto' => 'required',
+            'amp_fecha' => 'required|date',
+            'amp_observacion' => 'nullable|string|max:1000',
+        ], [
+            'amp_monto.required' => 'El monto es obligatorio.',
+            'amp_fecha.required' => 'La fecha es obligatoria.',
+        ]);
+    }
+
+    /** Cifras que se le muestran al usuario antes de confirmar la ampliación. */
+    public function previsualizarAmpliacion()
+    {
+        $this->validarAmpliacion();
+
+        return $this->calcularAmpliacion(Prestamo::find($this->pago_prestamo_id));
+    }
+
+    public function ampliarPrestamo()
+    {
+        $this->validarAmpliacion();
+
+        $calculo = DB::transaction(function () {
+            $prestamo = Prestamo::lockForUpdate()->find($this->pago_prestamo_id);
+            $calculo = $this->calcularAmpliacion($prestamo);
+            if (! $calculo) {
+                return null;
+            }
+
+            $corte = $prestamo->fecha_corte->toDateString();
+            PrestamoMovimiento::create([
+                'prestamo_id' => $prestamo->id,
+                'fecha' => $calculo['fecha'],
+                'tipo' => 'ampliacion',
+                'monto_interes' => 0,
+                'monto_capital' => $calculo['monto'],
+                'capital_antes' => $calculo['capital_antes'],
+                'capital_despues' => $calculo['capital_despues'],
+                'fecha_corte_antes' => $corte,
+                'fecha_corte_despues' => $corte,
+                'meses_cubiertos' => 0,
+                'interes_causado' => $calculo['interes_antes'],
+                'observacion' => $this->amp_observacion,
+                'usuario_id' => Auth::id(),
+                'created_at' => now(),
+            ]);
+
+            $prestamo->saldo_capital = $calculo['capital_despues'];
+            $prestamo->saldo_interes_favor = $calculo['saldo_interes_favor'];
+            $prestamo->save();
+
+            return $calculo;
+        });
+
+        if (! $calculo) {
+            return;
+        }
+
+        $this->dispatch('showToast', ['type' => 'success', 'message' => 'Ampliación registrada correctamente.']);
+        $this->getPago($this->pago_prestamo_id);
+        $this->pago_resultado = ['tipo' => 'ampliacion'] + $calculo;
     }
 
     public function adjudicarPrenda($id)

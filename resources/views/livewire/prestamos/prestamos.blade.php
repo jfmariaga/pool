@@ -678,6 +678,19 @@
                     this.pagoAccionRealizada = true;
                     @this.call('registrarPago');
                 },
+                async ampliar() {
+                    const c = await @this.previsualizarAmpliacion();
+                    if (!c) return; // el backend ya mostró el motivo
+                    alertClickCallback('Ampliar préstamo',
+                        `Se suman ${__numberFormat(c.monto)} al capital, con interés desde el ${__formatDate(c.fecha)}. ` +
+                        `Nuevo capital: ${__numberFormat(c.capital_despues)}. ` +
+                        `Interés mensual: ${__numberFormat(c.interes_mensual)}. ` +
+                        `Interés causado a hoy: ${__numberFormat(c.interes_despues)} (antes ${__numberFormat(c.interes_antes)}).`,
+                        'warning', 'Confirmar', 'Cancelar', () => {
+                            this.pagoAccionRealizada = true;
+                            @this.call('ampliarPrestamo');
+                        });
+                },
                 adjudicar(id) {
                     alertClickCallback('Adjudicar prenda',
                         'La prenda pasará a ser de la casa y el contrato se cerrará.', 'warning',
