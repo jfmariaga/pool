@@ -520,8 +520,8 @@
 
                 rowRetroventa(p) {
                     return `<tr>
-                        <td>${this.fFecha(p.fecha_inicio)}</td>
-                        <td>${this.fFecha(p.fecha_vencimiento)}</td>
+                        <td data-order="${String(p.fecha_inicio || '').substring(0, 10)}">${this.fFecha(p.fecha_inicio)}</td>
+                        <td data-order="${String(p.fecha_vencimiento || '').substring(0, 10)}">${this.fFecha(p.fecha_vencimiento)}</td>
                         <td>${p.cliente ? p.cliente.nombre : '-'}</td>
                         <td>${p.inversionista ? p.inversionista.nombre : '-'}</td>
                         <td>${__numberFormat(p.monto)}</td>
@@ -536,7 +536,7 @@
 
                 rowPersonal(p) {
                     return `<tr>
-                        <td>${this.fFecha(p.fecha_inicio)}</td>
+                        <td data-order="${String(p.fecha_inicio || '').substring(0, 10)}">${this.fFecha(p.fecha_inicio)}</td>
                         <td>${p.cliente ? p.cliente.nombre : '-'}</td>
                         <td>${p.cartera ? p.cartera.nombre : '-'}</td>
                         <td>${__numberFormat(p.monto)}</td>
