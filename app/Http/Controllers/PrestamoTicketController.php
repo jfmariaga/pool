@@ -18,9 +18,16 @@ class PrestamoTicketController extends Controller
             ? trim($responsable->name.' '.$responsable->last_name)
             : null;
 
-        // saldo_capital + interés causado a hoy: se actualiza con cada abono, a diferencia
-        // de usar "monto" (el desembolso original, que nunca cambia).
         $valorReembolso = (float) $prestamo->total_adeudado;
+
+        // Solo informativo para el PDF de retroventa: capital vigente + interés de TODO el plazo
+        // del contrato (no solo lo causado a hoy, que es lo que se usa en el resto del sistema).
+        // Si el plazo ya venció y se deben más meses, se muestran los realmente causados.
+        if ($prestamo->modalidad === 'retroventa') {
+            $mesesContrato = max((int) ($prestamo->plazo_meses ?: 4), $prestamo->meses_causados);
+            $interesContrato = max(0, $prestamo->interes_mensual * $mesesContrato - (float) $prestamo->saldo_interes_favor);
+            $valorReembolso = round((float) $prestamo->saldo_capital + $interesContrato, 2);
+        }
 
         // Si ya se pagó algún mes de interés, el corte se movió hacia adelante: el
         // ticket deja de ser el contrato inicial y pasa a ser una prórroga.
